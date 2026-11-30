@@ -1,3 +1,4 @@
+import re
 from typing import Literal
 
 from pydantic import (
@@ -8,8 +9,37 @@ from pydantic import (
 )
 
 
+
 class RequirementRequest(BaseModel):
     requirement: str = Field(min_length=10)
+
+    @field_validator("requirement")
+    @classmethod
+    def validate_requirement(cls, value: str) -> str:
+        value = value.strip()
+
+        # Reject numbers, symbols, or whitespace-only input
+        if not re.search(r"[a-zA-Z]", value):
+            raise ValueError(
+                "Please enter a valid software requirement. "
+                "Numbers or symbols alone are not accepted."
+            )
+
+        # Reject meaningless single-word or very short input
+        if len(value.split()) < 5:
+            raise ValueError(
+                "Please provide a detailed software requirement "
+                "with at least 5 words."
+            )
+
+        # Reject repeated characters such as aaaaaaaaaaaaa
+        if len(set(value.replace(" ", "").lower())) <= 2:
+            raise ValueError(
+                "Please enter a meaningful software requirement."
+            )
+
+        return value
+
 
 
 class ConstraintMismatch(BaseModel):

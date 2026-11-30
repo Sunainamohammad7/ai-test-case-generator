@@ -15,6 +15,11 @@ from app.models import (
 
 from app.change_impact_service import analyze_change_impact
 
+from app.requirement_guardrail import (
+    validate_software_requirement,
+    InvalidRequirementError,
+)
+
 from app.models import (
     RequirementRequest,
     TestCaseResponse,
@@ -68,15 +73,83 @@ async def lifespan(app: FastAPI):
     yield
 
 
+
+PROJECT_DESCRIPTION = """
+## ℹ️ About This Project
+
+**AI-Powered Test Case Generator** is a Python and FastAPI
+application that automatically generates structured software
+test cases from natural-language requirements using Google Gemini.
+
+### 🎯 Project Objective
+
+Reduce manual test case preparation while improving test
+coverage, output validation, cache safety, and requirement
+change-impact analysis.
+
+### Input Requirement Guidelines
+
+The application expects a clear and meaningful software requirement to generate relevant test cases.
+
+- **Valid Input:** A descriptive requirement explaining the functionality and expected behavior.
+- **Invalid Input:** Empty, whitespace-only, or excessively short requirements that do not provide sufficient context.
+- **Example of Invalid Input:** `"login"`
+- **Example of Valid Input:** `"The user should be able to log in using a registered email address and password."`
+
+**Input Validation:** If the requirement is too short, the application rejects the request with a validation error instead of generating incomplete or unreliable test cases.
+
+### 🚀 How to Start Testing
+
+1. **Generate Test Cases**
+   - Open `POST /generate-test-cases`.
+   - Click **Try it out**.
+   - Enter a software requirement.
+   - Click **Execute**.
+   - Review the generated test cases and expected results.
+
+2. **Test Exact Cache Reuse**
+   - Submit the same requirement again.
+   - Check `source = database`.
+   - Check `cache_info.decision = reuse`.
+
+3. **Test Constraint-Aware Cache Safety**
+   - Submit a similar requirement with changed business rules.
+   - Example: Email verification (30 minutes) vs SMS (5 minutes).
+   - Check `cache_info.mismatched_constraints`.
+   - Verify that unsafe cached results are bypassed.
+
+4. **Test Requirement Change Impact**
+   - Open `POST /analyze-change-impact`.
+   - Enter the previous and revised requirements.
+   - Include existing test cases.
+   - Review `Unchanged`, `Needs Update`, and `Obsolete`
+     classifications, plus any new tests required.
+
+5. **Test Validation and Security**
+   - Run automated PyTest tests to verify invalid output
+     rejection and prompt-injection handling.
+   - Invalid AI responses must not be cached.
+
+### 🛠 Technologies
+
+Python | FastAPI | Pydantic | Google Gemini | SQLite |
+Gemini Embeddings | PyTest
+
+### 📌 Important Notes
+
+- Use synthetic requirements only.
+- Gemini availability may affect live generation.
+- AI-generated results should be reviewed before use.
+- Cache reuse depends on similarity and recognized constraints.
+"""
+
 app = FastAPI(
     title="AI-Powered Test Case Generator",
-    description=(
-        "Generate validated test cases with "
-        "constraint-aware semantic caching"
-    ),
-    version="2.2.0",
-    lifespan=lifespan
+    description=PROJECT_DESCRIPTION,
+    version="2.0.0",
+    lifespan=lifespan,
 )
+
 
 
 @app.get("/")
@@ -123,12 +196,31 @@ def assign_requirement_reference(
 
 @app.post(
     "/generate-test-cases",
-    response_model=TestCaseResponse
+    response_model=TestCaseResponse,
+    summary="Generate AI-Powered Test Cases",
+    description=(
+        "Enter a software requirement to generate positive, "
+        "negative, and boundary test cases. "
+        "The application validates the generated output and "
+        "uses exact and constraint-aware semantic caching."
+    ),
 )
+
+
 def generate_test_cases(request: RequirementRequest):
+
+    # Validate before cache lookup or Gemini calls
+    try:
+        validate_software_requirement(request.requirement)
+    except InvalidRequirementError as error:
+        raise HTTPException(
+            status_code=422,
+            detail=str(error)
+        ) from error
 
     try:
         # STEP 1: Exact cache lookup
+
         cached_data = get_cached_response(
             request.requirement
         )
@@ -374,6 +466,13 @@ def generate_test_cases(request: RequirementRequest):
 @app.post(
     "/analyze-change-impact",
     response_model=ChangeImpactResponse,
+    summary="Analyze Requirement Change Impact",
+    description=(
+        "Compare a previous requirement with a revised requirement "
+        "and existing test cases. Gemini classifies tests as "
+        "Unchanged, Needs Update, or Obsolete and identifies "
+        "potential new test coverage."
+    ),
 )
 def analyze_requirement_change(
     request_data: Union[
